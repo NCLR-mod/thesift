@@ -1,0 +1,206 @@
+{
+  "parent": "the_sift:the_sift/blood_of_the_gods",
+  "display": {
+    "icon": {
+      "id": "the_sift:siftite_boots"
+    },
+    "title": {
+      "translate": "advancement.the_sift.certified_sifter.title"
+    },
+    "description": {
+      "translate": "advancement.the_sift.certified_sifter.description"
+    },
+    "frame": "challenge"
+  },
+  "criteria": {
+    "sift_wastes": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:sift_wastes"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "overgrown_clearing": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:overgrown_clearing"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "overgrown_forest": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:overgrown_forest"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "ichor_snowy_peaks": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:ichor_snowy_peaks"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "corrupted_sift": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:corrupted_sift"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "siftslate_caves": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:siftslate_caves"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "soulshale_caves": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:soulshale_caves"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "overgrown_caves": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:overgrown_caves"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "coral_meadow": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:coral_meadow"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "coral_forest": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:coral_forest"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    },
+    "organic_desert": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "the_sift:organic_desert"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      }
+    }
+  },
+  "requirements": [
+    [
+      "sift_wastes"
+    ],
+    [
+      "overgrown_clearing"
+    ],
+    [
+      "overgrown_forest"
+    ],
+    [
+      "ichor_snowy_peaks"
+    ],
+    [
+      "corrupted_sift"
+    ],
+    [
+      "siftslate_caves"
+    ],
+    [
+      "soulshale_caves"
+    ],
+    [
+      "overgrown_caves"
+    ],
+    [
+      "coral_meadow"
+    ],
+    [
+      "coral_forest"
+    ],
+    [
+      "organic_desert"
+    ]
+  ]
+}

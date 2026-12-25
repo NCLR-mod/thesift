@@ -1,0 +1,9 @@
+{
+  "template": "minecraft:bee",
+  "attributes": {
+    "minecraft:max_health": 16.0,
+    "minecraft:movement_speed": 0.3,
+    "minecraft:attack_damage": 1.5
+  },
+  "texture": "the_sift:entity/pollinator/pollinator"
+}

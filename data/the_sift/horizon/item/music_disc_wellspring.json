@@ -1,0 +1,6 @@
+{
+  "template": "minecraft:music_disc_pigstep",
+  "components": {
+    "minecraft:item_model": "the_sift:music_disc_wellspring"
+  }
+}

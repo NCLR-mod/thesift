@@ -1,0 +1,9 @@
+{
+  "template": "minecraft:vex",
+  "attributes": {
+    "minecraft:max_health": 10.0,
+    "minecraft:movement_speed": 0.4,
+    "minecraft:attack_damage": 2.0
+  },
+  "texture": "the_sift:entity/siftite_return/siftite_return"
+}

@@ -1,0 +1,12 @@
+{
+  "template": "minecraft:iron_boots",
+  "components": {
+    "minecraft:equippable": {
+      "slot": "feet",
+      "asset_id": "the_sift:siftite"
+    },
+    "minecraft:max_damage": 500,
+    "minecraft:item_model": "the_sift:siftite_boots"
+  },
+  "max_stack_size": 1
+}

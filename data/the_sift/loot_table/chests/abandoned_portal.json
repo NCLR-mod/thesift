@@ -1,0 +1,129 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:alternatives",
+          "children": [
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_overgrown",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:overgrown_clearing"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_overgrown",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:overgrown_forest"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_overgrown",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:overgrown_caves"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_wastes",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:sift_wastes"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_coral",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:coral_meadow"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_coral",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:coral_forest"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_organic_desert",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:organic_desert"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_snowy_peaks",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:ichor_snowy_peaks"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_soulshale_caves",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:soulshale_caves"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_siftslate_caves",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:siftslate_caves"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_corrupted_sift",
+              "condition": {
+                "predicate": {
+                  "biomes": "the_sift:corrupted_sift"
+                },
+                "type": "minecraft:location_check"
+              }
+            },
+            {
+              "type": "minecraft:loot_table",
+              "value": "the_sift:chests/abandoned_portal_wastes"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

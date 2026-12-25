@@ -1,0 +1,6 @@
+{
+  "template": "minecraft:ender_pearl",
+  "components": {
+    "minecraft:item_model": "the_sift:sift_rift"
+  }
+}

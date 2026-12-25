@@ -1,0 +1,6 @@
+{
+  "template": "minecraft:elytra",
+  "components": {
+    "minecraft:item_model": "the_sift:monarch_elytra"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "template": "minecraft:phantom",
+  "attributes": {
+    "minecraft:max_health": 200.0,
+    "minecraft:movement_speed": 0.32,
+    "minecraft:attack_damage": 5.0
+  },
+  "texture": "the_sift:entity/monarch/monarch_echo"
+}

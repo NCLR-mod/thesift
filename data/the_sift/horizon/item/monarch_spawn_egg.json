@@ -1,0 +1,9 @@
+{
+  "template": "minecraft:pig_spawn_egg",
+  "components": {
+    "minecraft:entity_data": {
+      "id": "the_sift:monarch"
+    },
+    "minecraft:item_model": "the_sift:monarch_spawn_egg"
+  }
+}

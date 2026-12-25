@@ -1,0 +1,13 @@
+[package]
+name = "the_sift_mod"
+version = "2.0.7"
+edition = "2024"
+publish = false
+
+[dependencies]
+horizon-mod-api = { path = "/Users/tiaolou/horizon/crates/horizon-mod-api" }
+
+[package.metadata.horizon]
+sdk = "2da1c007d805b4090fc10812762944a3d1a59667"
+
+[workspace]

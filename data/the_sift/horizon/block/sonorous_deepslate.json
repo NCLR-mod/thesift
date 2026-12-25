@@ -1,0 +1,16 @@
+{
+  "template": "minecraft:deepslate",
+  "state_properties": {
+    "mode": {
+      "type": "enum",
+      "values": [
+        "horn",
+        "note"
+      ]
+    }
+  },
+  "default_state": {
+    "mode": "note"
+  },
+  "item": true
+}

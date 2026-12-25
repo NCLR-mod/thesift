@@ -1,0 +1,13 @@
+{
+  "template": "minecraft:lilac",
+  "state_properties": {
+    "grown": {
+      "type": "boolean"
+    }
+  },
+  "default_state": {
+    "grown": "false",
+    "half": "lower"
+  },
+  "item": false
+}

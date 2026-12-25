@@ -1,0 +1,12 @@
+{
+  "template": "minecraft:iron_helmet",
+  "components": {
+    "minecraft:equippable": {
+      "slot": "head",
+      "asset_id": "the_sift:siftite"
+    },
+    "minecraft:max_damage": 500,
+    "minecraft:item_model": "the_sift:siftite_helmet"
+  },
+  "max_stack_size": 1
+}

@@ -1,0 +1,12 @@
+{
+  "template": "minecraft:iron_leggings",
+  "components": {
+    "minecraft:equippable": {
+      "slot": "legs",
+      "asset_id": "the_sift:siftite"
+    },
+    "minecraft:max_damage": 500,
+    "minecraft:item_model": "the_sift:siftite_leggings"
+  },
+  "max_stack_size": 1
+}

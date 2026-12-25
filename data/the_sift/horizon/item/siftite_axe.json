@@ -1,0 +1,8 @@
+{
+  "template": "minecraft:iron_axe",
+  "components": {
+    "minecraft:max_damage": 900,
+    "minecraft:item_model": "the_sift:siftite_axe"
+  },
+  "max_stack_size": 1
+}

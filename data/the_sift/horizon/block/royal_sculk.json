@@ -1,0 +1,12 @@
+{
+  "template": "minecraft:sculk",
+  "state_properties": {
+    "active": {
+      "type": "boolean"
+    }
+  },
+  "default_state": {
+    "active": "false"
+  },
+  "item": true
+}

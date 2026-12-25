@@ -1,0 +1,9 @@
+{
+  "template": "minecraft:frog",
+  "attributes": {
+    "minecraft:max_health": 12.0,
+    "minecraft:movement_speed": 0.22,
+    "minecraft:attack_damage": 2.0
+  },
+  "texture": "the_sift:entity/blub/blub"
+}

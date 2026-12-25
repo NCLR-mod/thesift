@@ -1,0 +1,8 @@
+{
+  "template": "minecraft:iron_sword",
+  "components": {
+    "minecraft:max_damage": 900,
+    "minecraft:item_model": "the_sift:siftite_sword"
+  },
+  "max_stack_size": 1
+}
