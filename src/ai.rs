@@ -502,6 +502,8 @@ pub fn on_server_stopped() {
     let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
     rec.pending.clear();
     rec.due_at.clear();
+    drop(rec);
+    RECOVERY_LOADED.store(false, Ordering::Relaxed);
 }
 
 // ---------------------------------------------------------------------------
@@ -2355,6 +2357,8 @@ const SIFTITE_ITEMS: &[&str] = &[
 fn can_recover_item(host: &dyn Host, stack: &ItemStack) -> bool {
     let id = stack.item().id(host);
     SIFTITE_ITEMS.contains(&id.as_str())
+        && !EnchantmentEffect::new("minecraft:prevent_equipment_drop")
+            .is_some_and(|e| ItemResource::of(stack).has_enchantment_effect(host, e))
 }
 
 struct RecoveryData {
@@ -2394,6 +2398,186 @@ fn returns() -> MutexGuard<'static, HashMap<u32, ReturnState>> {
     RETURNS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+const RECOVERY_FILE: &str = "siftite_recovery.nbt";
+static RECOVERY_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// --- minimal NBT binary writer/reader for ItemStack.to_nbt round-trips ---
+fn nbt_w_str(out: &mut Vec<u8>, s: &str) {
+    let b = s.as_bytes();
+    out.extend((b.len().min(u16::MAX as usize) as u16).to_be_bytes());
+    out.extend(&b[..b.len().min(u16::MAX as usize)]);
+}
+fn nbt_w_tag(out: &mut Vec<u8>, tag: &Tag) {
+    out.push(tag.id());
+    nbt_w_payload(out, tag);
+}
+fn nbt_w_payload(out: &mut Vec<u8>, tag: &Tag) {
+    match tag {
+        Tag::End => {}
+        Tag::Byte(v) => out.push(*v as u8),
+        Tag::Short(v) => out.extend(v.to_be_bytes()),
+        Tag::Int(v) => out.extend(v.to_be_bytes()),
+        Tag::Long(v) => out.extend(v.to_be_bytes()),
+        Tag::Float(v) => out.extend(v.to_be_bytes()),
+        Tag::Double(v) => out.extend(v.to_be_bytes()),
+        Tag::ByteArray(v) => { out.extend((v.len() as i32).to_be_bytes()); out.extend(v); }
+        Tag::String(s) => nbt_w_str(out, &s.to_string_lossy()),
+        Tag::List(items) => {
+            let et = items.first().map(|t| t.id()).unwrap_or(0);
+            out.push(et);
+            out.extend((items.len() as i32).to_be_bytes());
+            for t in items { nbt_w_payload(out, t); }
+        }
+        Tag::Compound(map) => nbt_w_compound(out, map),
+        Tag::IntArray(v) => { out.extend((v.len() as i32).to_be_bytes()); for x in v { out.extend(x.to_be_bytes()); } }
+        Tag::LongArray(v) => { out.extend((v.len() as i32).to_be_bytes()); for x in v { out.extend(x.to_be_bytes()); } }
+    }
+}
+fn nbt_w_compound(out: &mut Vec<u8>, map: &Compound) {
+    for (k, v) in map {
+        out.push(v.id());
+        nbt_w_str(out, &k.to_string_lossy());
+        nbt_w_payload(out, v);
+    }
+    out.push(0);
+}
+struct NbtRd<'a> { b: &'a [u8], p: usize }
+impl<'a> NbtRd<'a> {
+    fn u8(&mut self) -> Option<u8> { let v = *self.b.get(self.p)?; self.p += 1; Some(v) }
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> { let e = self.p.checked_add(n)?; let s = self.b.get(self.p..e)?; self.p = e; Some(s) }
+    fn u16(&mut self) -> Option<u16> { Some(u16::from_be_bytes(self.take(2)?.try_into().ok()?)) }
+    fn u32(&mut self) -> Option<u32> { Some(u32::from_be_bytes(self.take(4)?.try_into().ok()?)) }
+    fn u128(&mut self) -> Option<u128> { Some(u128::from_be_bytes(self.take(16)?.try_into().ok()?)) }
+    fn i32(&mut self) -> Option<i32> { Some(i32::from_be_bytes(self.take(4)?.try_into().ok()?)) }
+    fn i64(&mut self) -> Option<i64> { Some(i64::from_be_bytes(self.take(8)?.try_into().ok()?)) }
+    fn string(&mut self) -> Option<String> {
+        let n = self.u16()? as usize;
+        String::from_utf8(self.take(n)?.to_vec()).ok()
+    }
+    fn payload(&mut self, ty: u8) -> Option<Tag> {
+        Some(match ty {
+            0 => Tag::End,
+            1 => Tag::Byte(self.u8()? as i8),
+            2 => Tag::Short(self.u16()? as i16),
+            3 => Tag::Int(self.i32()?),
+            4 => Tag::Long(self.i64()?),
+            5 => Tag::Float(u32::from_be_bytes(self.take(4)?.try_into().ok()?)),
+            6 => Tag::Double(u64::from_be_bytes(self.take(8)?.try_into().ok()?)),
+            7 => { let n = self.i32()?.max(0) as usize; Tag::ByteArray(self.take(n)?.to_vec()) }
+            8 => Tag::String(self.string()?.as_str().into()),
+            9 => {
+                let et = self.u8()?;
+                let n = self.i32()?.max(0) as usize;
+                let mut items = Vec::with_capacity(n.min(4096));
+                for _ in 0..n { items.push(self.payload(et)?); }
+                Tag::List(items)
+            }
+            10 => Tag::Compound(self.compound()?),
+            11 => { let n = self.i32()?.max(0) as usize; let mut v = Vec::with_capacity(n.min(4096)); for _ in 0..n { v.push(self.i32()?); } Tag::IntArray(v) }
+            12 => { let n = self.i32()?.max(0) as usize; let mut v = Vec::with_capacity(n.min(4096)); for _ in 0..n { v.push(self.i64()?); } Tag::LongArray(v) }
+            _ => return None,
+        })
+    }
+    fn compound(&mut self) -> Option<Compound> {
+        let mut entries: Vec<(String, Tag)> = Vec::new();
+        loop {
+            let ty = self.u8()?;
+            if ty == 0 { break; }
+            let name = self.string()?;
+            let val = self.payload(ty)?;
+            entries.push((name, val));
+            if entries.len() > 100_000 { return None; }
+        }
+        let pairs: Vec<(&str, Tag)> = entries.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        match Tag::compound(pairs) { Tag::Compound(m) => Some(m), _ => None }
+    }
+}
+
+fn recovery_file() -> Option<ConfigPath> { ConfigPath::new(RECOVERY_FILE).ok() }
+
+/// Load persisted pending lists once per server world. Mirrors the original
+/// command-storage `loadPending` (only recoverable stacks are accepted).
+fn ensure_recovery_loaded(host: &mut dyn ServerHost) {
+    if RECOVERY_LOADED.load(Ordering::Relaxed) { return; }
+    let Some(path) = recovery_file() else { RECOVERY_LOADED.store(true, Ordering::Relaxed); return; };
+    let files = host.world_data_files();
+    let bytes = match files.read(&path) {
+        Ok(b) => b,
+        Err(ConfigFileError::NoWorld) | Err(ConfigFileError::NoCallingMod) => return,
+        Err(_) => { RECOVERY_LOADED.store(true, Ordering::Relaxed); return; }
+    };
+    let mut loaded: Vec<(u128, Vec<ItemStack>)> = Vec::new();
+    if bytes.starts_with(b"SREC1") {
+        let mut rd = NbtRd { b: &bytes[5..], p: 0 };
+        if let Some(players) = rd.u32() {
+            for _ in 0..players.min(100_000) {
+                let Some(uuid) = rd.u128() else { break; };
+                let Some(n) = rd.u32() else { break; };
+                let mut stacks = Vec::new();
+                let mut bad = false;
+                for _ in 0..n.min(100_000) {
+                    let Some(len) = rd.u32() else { bad = true; break; };
+                    let Some(chunk) = rd.take(len as usize) else { bad = true; break; };
+                    let mut ir = NbtRd { b: chunk, p: 0 };
+                    let ok = (|| -> Option<Compound> {
+                        if ir.u8()? != 10 { return None; }
+                        let _ = ir.string()?;
+                        ir.compound()
+                    })();
+                    if let Some(c) = ok {
+                        if let Some(st) = ItemStack::from_nbt(host, &c) {
+                            if can_recover_item(host, &st) { stacks.push(st); }
+                        }
+                    }
+                }
+                if !stacks.is_empty() { loaded.push((uuid, stacks)); }
+                if bad { break; }
+            }
+        }
+    }
+    if !loaded.is_empty() {
+        let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+        for (uuid, stacks) in loaded {
+            rec.pending.entry(uuid).or_default().extend(stacks);
+        }
+    }
+    RECOVERY_LOADED.store(true, Ordering::Relaxed);
+}
+
+/// Save pending stacks into the world's `horizon-mod-data/the_sift/` folder,
+/// so they survive a server restart like the original command storage.
+fn save_recovery(host: &mut dyn ServerHost) {
+    ensure_recovery_loaded(host);
+    let Some(path) = recovery_file() else { return; };
+    let snapshot: Vec<(u128, Vec<ItemStack>)> = {
+        let rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+        rec.pending.iter().filter(|(_, v)| !v.is_empty()).map(|(u, v)| (*u, v.clone())).collect()
+    };
+    let mut out: Vec<u8> = b"SREC1".to_vec();
+    let mut body: Vec<u8> = Vec::new();
+    body.extend((snapshot.len() as u32).to_be_bytes());
+    for (uuid, stacks) in &snapshot {
+        body.extend(uuid.to_be_bytes());
+        let mut encoded: Vec<Vec<u8>> = Vec::new();
+        for st in stacks {
+            if let Some(nbt) = st.to_nbt(host) {
+                let mut chunk: Vec<u8> = Vec::new();
+                chunk.push(10);
+                nbt_w_str(&mut chunk, "");
+                nbt_w_compound(&mut chunk, &nbt);
+                encoded.push(chunk);
+            }
+        }
+        body.extend((encoded.len() as u32).to_be_bytes());
+        for chunk in encoded {
+            body.extend((chunk.len() as u32).to_be_bytes());
+            body.extend(chunk);
+        }
+    }
+    out.extend(body);
+    let _ = host.world_data_files().write(&path, &out);
+}
+
 /// `SiftiteDeathMixin` -> `SiftiteRecoveryManager.captureOnDeath`. The
 /// original removes the protected stacks right before the death loot is
 /// dropped; filtering the drop list is equivalent and also protects armour
@@ -2411,9 +2595,13 @@ pub fn on_living_drops(host: &mut dyn ServerHost, event: &mut LivingDropsEvent<'
         }
     });
     if !captured.is_empty() {
-        let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
-        rec.pending.entry(uuid).or_default().extend(captured);
-        rec.due_at.remove(&uuid);
+        ensure_recovery_loaded(host);
+        {
+            let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+            rec.pending.entry(uuid).or_default().extend(captured);
+            rec.due_at.remove(&uuid);
+        }
+        save_recovery(host);
     }
     Flow::Continue
 }
@@ -2427,6 +2615,7 @@ fn player_level_time(host: &dyn Host, uuid: u128) -> i64 {
 }
 
 pub fn on_player_respawned(host: &mut dyn ServerHost, uuid: u128) {
+    ensure_recovery_loaded(host);
     let has = recovery().lock().unwrap_or_else(|e| e.into_inner()).pending.get(&uuid).is_some_and(|v| !v.is_empty());
     if !has { return; }
     let due = player_level_time(host, uuid) + 40;
@@ -2434,6 +2623,7 @@ pub fn on_player_respawned(host: &mut dyn ServerHost, uuid: u128) {
 }
 
 pub fn on_player_logged_in(host: &mut dyn ServerHost, uuid: u128) {
+    ensure_recovery_loaded(host);
     let has = recovery().lock().unwrap_or_else(|e| e.into_inner()).pending.get(&uuid).is_some_and(|v| !v.is_empty());
     if !has { return; }
     let due = player_level_time(host, uuid) + 40;
@@ -2476,6 +2666,7 @@ fn spawn_mini_rift(host: &mut dyn ServerHost, pl: PlayerRef, uuid: u128, stacks:
 
 /// Runs every server tick from `on_server_tick`.
 pub fn tick_recovery(host: &mut dyn ServerHost) {
+    ensure_recovery_loaded(host);
     let mut ready: Vec<(u128, i64)> = Vec::new();
     {
         let rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
@@ -2487,6 +2678,7 @@ pub fn tick_recovery(host: &mut dyn ServerHost) {
             if now >= due { ready.push((uuid, now)); }
         }
     }
+    let mut changed = false;
     for (uuid, now) in ready {
         let stacks = {
             let rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
@@ -2501,8 +2693,10 @@ pub fn tick_recovery(host: &mut dyn ServerHost) {
             let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
             rec.pending.remove(&uuid);
             rec.due_at.remove(&uuid);
+            changed = true;
         }
     }
+    if changed { save_recovery(host); }
 }
 
 fn same_dim(host: &dyn Host, a: LevelRef, b: LevelRef) -> bool {
