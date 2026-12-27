@@ -27,11 +27,12 @@ const RETALIATE: &[(&str, u8)] = &[
     ("echo_golem", STYLE_MELEE),
     ("pollinator", STYLE_KITER),
 ];
-const PASSIVE: &[&str] = &["blub", "dark_sniffer", "nuzzle", "slabber"];
+const PASSIVE: &[&str] = &["blub", "dark_sniffer", "nuzzle", "slabber", "siftite_return"];
 const PANICKY: &[&str] = &["blub", "nuzzle", "slabber", "pollinator"];
 const ALL: &[&str] = &[
     "blub", "dark_sniffer", "echo_golem", "monarch", "monarch_echo", "nester",
     "nuzzle", "pollinator", "scavenger", "seedling", "singer", "slabber", "stalker",
+    "siftite_return",
 ];
 
 pub fn register(r: &mut dyn Registrar) {
@@ -122,6 +123,21 @@ fn run_requests(host: &mut dyn ServerHost, mob: MobRef) {
             req.2,
             3.0,
         );
+        let kind = mob.entity().kind(host).map(|k| k.id(host)).unwrap_or_default();
+        if kind == "the_sift:monarch" || kind == "the_sift:monarch_echo" {
+            // A three-arrow fan for the Monarch and its echo.
+            for dx in [-0.9f64, 0.9] {
+                let _ = mob.look_at(host, [req.3[0] + dx, req.3[1] + 1.2, req.3[2]]);
+                let _ = host.spawn_projectile_from_rotation(
+                    mob.living(),
+                    &arrow,
+                    &stack,
+                    0.3,
+                    req.2 * 0.9,
+                    4.5,
+                );
+            }
+        }
     }
 }
 

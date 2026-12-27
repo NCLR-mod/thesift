@@ -1,4 +1,12 @@
 {
   "template": "minecraft:nether_portal",
+  "state_properties": {
+    "active": {
+      "type": "boolean"
+    }
+  },
+  "default_state": {
+    "active": "true"
+  },
   "item": false
 }

@@ -50,6 +50,7 @@ def block_decl(name):
     if name == "sift_portal":
         common["template"] = "minecraft:nether_portal"
         common["item"] = False
+        extra = ({"active": {"type": "boolean"}}, {"active": "true"})
     elif name == "sonorous_deepslate":
         common["template"] = "minecraft:deepslate"
         extra = ({"mode": {"type": "enum", "values": ["horn", "note"]}}, {"mode": "note"})

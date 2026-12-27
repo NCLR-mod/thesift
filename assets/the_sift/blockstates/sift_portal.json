@@ -5,6 +5,18 @@
     },
     "axis=z": {
       "model": "the_sift:block/sift_portal_particle"
+    },
+    "axis=x,active=false": {
+      "model": "the_sift:block/sift_portal_particle"
+    },
+    "axis=x,active=true": {
+      "model": "the_sift:block/sift_portal_particle"
+    },
+    "axis=z,active=false": {
+      "model": "the_sift:block/sift_portal_particle"
+    },
+    "axis=z,active=true": {
+      "model": "the_sift:block/sift_portal_particle"
     }
   }
 }

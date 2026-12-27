@@ -8,8 +8,11 @@
 
 mod ai;
 mod ai_save;
+mod commands;
+mod content;
 mod models;
 mod render;
+mod world;
 
 use mod_api::{self, *};
 use std::collections::HashMap;
@@ -57,7 +60,7 @@ fn is_portal_here(level: LevelRef, host: &dyn ServerHost, feet: [f64; 3]) -> boo
         if feet[1] > at[1] as f64 + 1.05 {
             continue;
         }
-        if name_at(level, host, at).as_deref() == Some(PORTAL) {
+        if world::portal_active_at(host, level, at) {
             return true;
         }
     }
@@ -134,35 +137,53 @@ fn tick_portal(host: &mut dyn ServerHost, player: PlayerRef) {
     }
 }
 
-#[derive(Clone)]
-struct SiftRiftItem;
-
-#[mod_api::horizon_part]
-impl ItemPart for SiftRiftItem {
-    fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else {
-            return None;
-        };
-        let [px, py, pz] = event.pos;
-        let [fx, fy, fz] = event.face;
-        let at = [px + fx, py + fy, pz + fz];
-        let cmd = format!(
-            "setblock {} {} {} {PORTAL}[axis=x]",
-            at[0], at[1], at[2]
-        );
-        let _ = host.commands().run_command(&cmd);
-        Some(InteractionResult::SuccessServer)
-    }
-}
-
 #[derive(Default)]
 pub struct Mod;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
-        let key = r.item_key("the_sift:sift_rift");
-        r.item_part(key, SiftRiftItem);
+        world::register(r);
+        // Items
+        let k = r.item_key("the_sift:sift_rift");
+        r.item_part(k, content::SiftRiftPart);
+        let k = r.item_key("the_sift:ichor_bottle");
+        r.item_part(k, content::IchorBottlePart);
+        let k = r.item_key("the_sift:ichor_snowball");
+        r.item_part(k, content::IchorSnowballPart);
+        let k = r.item_key("the_sift:pollinator_drool");
+        r.item_part(k, content::PollinatorDroolPart);
+        let k = r.item_key("the_sift:sculkflower_seeds");
+        r.item_part(k, content::PlaceBlockPart { block: "the_sift:sculkflower_crop", state: "the_sift:sculkflower_crop[age=0]" });
+        let k = r.item_key("the_sift:blubby_berries");
+        r.item_part(k, content::PlaceBlockPart { block: "the_sift:blubby_berries_bush", state: "the_sift:blubby_berries_bush[grown=false]" });
+        let k = r.item_key("the_sift:overgrown_willow_sapling");
+        r.item_part(k, content::PlaceBlockPart { block: "the_sift:overgrown_willow_sapling", state: "the_sift:overgrown_willow_sapling" });
+        let k = r.item_key("the_sift:ash_willow_sapling");
+        r.item_part(k, content::PlaceBlockPart { block: "the_sift:ash_willow_sapling", state: "the_sift:ash_willow_sapling" });
+        // Blocks
+        let k = r.block_key("the_sift:ichor_cauldron");
+        r.block_part(k, content::IchorCauldronPart);
+        let k = r.block_key("the_sift:sonorous_deepslate");
+        r.block_part(k, content::SonorousPart);
+        let k = r.block_key("the_sift:siftslate_growth");
+        r.block_part(k, content::GrowthPart { base: "the_sift:siftslate" });
+        let k = r.block_key("the_sift:soulshale_growth");
+        r.block_part(k, content::GrowthPart { base: "the_sift:soulshale" });
+        let k = r.block_key("the_sift:blubby_berries_bush");
+        r.block_part(k, content::BerryBushPart);
+        let k = r.block_key("the_sift:sculkflower_crop");
+        r.block_part(k, content::CropPart);
+        let k = r.block_key("the_sift:sculkflower");
+        r.block_part(k, content::SculkflowerPart);
+        let k = r.block_key("the_sift:royal_sculk");
+        r.block_part(k, content::RoyalSculkPart);
+        let k = r.block_key("the_sift:overgrown_willow_sapling");
+        r.block_part(k, content::SaplingPart { log: "the_sift:overgrown_willow_log", leaves: "the_sift:overgrown_willow_foliage" });
+        let k = r.block_key("the_sift:ash_willow_sapling");
+        r.block_part(k, content::SaplingPart { log: "the_sift:ash_willow_log", leaves: "the_sift:ash_willow_foliage" });
+        let k = r.block_key("minecraft:reinforced_deepslate");
+        r.block_part(k, content::FramePart);
         ai::register(r);
     }
 
@@ -203,6 +224,36 @@ impl Hooks for Mod {
         render::register_renderers(event);
     }
 
+    fn can_player_sleep(&self, host: &mut dyn ServerHost, event: &mut CanPlayerSleepEvent<'_>) {
+        world::on_can_player_sleep(host, event);
+    }
+
+    fn sky_environment(&self, host: &dyn ClientHost, event: &mut SkyEnvironmentEvent) {
+        world::on_sky_environment(host, event);
+    }
+
+    fn compute_sky_color(&self, host: &dyn ClientHost, event: &mut ComputeSkyColorEvent<'_>) {
+        world::on_compute_sky_color(host, event);
+    }
+
+    fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        commands::register_commands(event);
+    }
+
+    fn replace_vanilla_commands(&self, _host: &mut dyn ServerHost, event: &mut ReplaceVanillaCommandsEvent<'_>) {
+        commands::replace_vanilla_commands(event);
+    }
+
+    fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>) -> Flow {
+        commands::run(host, event)
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if matches!(event.phase, ServerTickPhase::ServerTickEnd { world_running: true }) {
+            world::tick_growths(host);
+        }
+    }
+
     fn add_pack_finders(&self, _host: HostSide<'_>, event: &mut AddPackFindersEvent<'_>) {
         for kind in [PackType::ClientResources, PackType::ServerData] {
             let mut pack = PackRegistration::new(
@@ -219,6 +270,7 @@ impl Hooks for Mod {
 
     fn server_stopped(&self, _host: &mut dyn ServerHost, _event: &mut ServerStoppedEvent) {
         ai::on_server_stopped();
+        world::clear_growths();
     }
 
     fn player_tick_post(&self, host: HostSide<'_>, event: &mut PlayerTickPostEvent) {
