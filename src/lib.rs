@@ -201,6 +201,14 @@ impl Hooks for Mod {
         ai::on_wasm_goal(host, event)
     }
 
+    fn entity_interact(
+        &self,
+        host: HostSide<'_>,
+        event: &mut EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        ai::on_entity_interact(host, event)
+    }
+
     fn entity_tick_listened(&self, _host: &mut dyn ServerHost, event: &mut EntityTickListenedEvent) {
         event.listened = true;
     }
@@ -317,6 +325,7 @@ impl Hooks for Mod {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { world_running: true }) {
             world::tick_growths(host);
             worldgen::tick_pending(host);
+            ai::on_server_tick(host);
         }
     }
 

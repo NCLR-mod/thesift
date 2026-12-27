@@ -40,6 +40,23 @@ pub struct AiState {
     pub dirty: bool,
     pub loaded: bool,
     pub has_tag: bool,
+    // --- specialized per-entity AI state (AI v2) ---
+    pub mode: i32,
+    pub timer: i32,
+    pub timer2: i32,
+    pub count: i32,
+    pub flags: u32,
+    pub ref_uuid: Option<u128>,
+    pub pos: [f64; 3],
+    pub pos2: [f64; 3],
+    pub value: f64,
+    pub tamed: bool,
+    pub sitting: bool,
+    pub owner: Option<u128>,
+    pub color: i32,
+    pub social: i64,
+    pub anger_ticks: i32,
+    pub goals_reset: bool,
 }
 
 impl Default for AiState {
@@ -64,6 +81,22 @@ impl Default for AiState {
             dirty: false,
             loaded: false,
             has_tag: false,
+            mode: 0,
+            timer: 0,
+            timer2: 0,
+            count: 0,
+            flags: 0,
+            ref_uuid: None,
+            pos: [0.0; 3],
+            pos2: [0.0; 3],
+            value: 0.0,
+            tamed: false,
+            sitting: false,
+            owner: None,
+            color: 0,
+            social: 0,
+            anger_ticks: 0,
+            goals_reset: false,
         }
     }
 }
@@ -173,6 +206,21 @@ fn is_meaningful(st: &AiState) -> bool {
         || st.combat_nav > 0
         || st.leap_cd > 0
         || st.wander.iter().any(|w| w.dest.is_some() || w.remaining > 0 || w.nav > 0)
+        || st.mode != 0
+        || st.timer != 0
+        || st.timer2 != 0
+        || st.count != 0
+        || st.flags != 0
+        || st.ref_uuid.is_some()
+        || st.pos != [0.0; 3]
+        || st.pos2 != [0.0; 3]
+        || st.value != 0.0
+        || st.tamed
+        || st.sitting
+        || st.owner.is_some()
+        || st.color != 0
+        || st.social != 0
+        || st.anger_ticks != 0
 }
 
 fn write_tag(host: &mut dyn ServerHost, entity: EntityRef, value: &str) {
@@ -209,7 +257,7 @@ fn parse_fbits(s: &str) -> Option<f64> {
 fn encode(st: &AiState) -> String {
     let target = st.target_uuid.map_or_else(|| "-".to_string(), |u| format!("{u:x}"));
     let mut parts: Vec<String> = Vec::with_capacity(24);
-    parts.push(format!("{TAG_PREFIX}{TAG_VERSION}"));
+    parts.push(format!("{TAG_PREFIX}2"));
     parts.push(target);
     parts.push(st.attack_cd.to_string());
     parts.push(st.hits.to_string());
@@ -238,12 +286,26 @@ fn encode(st: &AiState) -> String {
         parts.push(w.nav.to_string());
         parts.push(w.attempts.to_string());
     }
+    let refu = st.ref_uuid.map_or_else(|| "-".to_string(), |u| format!("{u:x}"));
+    let owner = st.owner.map_or_else(|| "-".to_string(), |u| format!("{u:x}"));
+    parts.push(refu);
+    for v in st.pos { parts.push(fbits(v)); }
+    for v in st.pos2 { parts.push(fbits(v)); }
+    parts.push(fbits(st.value));
+    parts.push(if st.tamed { "1".into() } else { "0".into() });
+    parts.push(if st.sitting { "1".into() } else { "0".into() });
+    parts.push(owner);
+    parts.push(st.color.to_string());
+    parts.push(st.social.to_string());
+    parts.push(st.anger_ticks.to_string());
     parts.join(",")
 }
 
 fn decode(tag: &str) -> Option<AiState> {
     let parts: Vec<&str> = tag.split(',').collect();
-    if parts.len() != 24 || parts[0] != format!("{TAG_PREFIX}{TAG_VERSION}") {
+    let head = format!("{TAG_PREFIX}{TAG_VERSION}");
+    let v2 = format!("{TAG_PREFIX}2");
+    if !(parts[0] == head && parts.len() == 24) && !(parts[0] == v2 && parts.len() == 38) {
         return None;
     }
     let target_uuid = match parts[1] {
@@ -273,6 +335,18 @@ fn decode(tag: &str) -> Option<AiState> {
         w.attempts = parts[p + 6].parse().ok()?;
         p += 7;
     }
-    let _ = p;
+    if parts[0] == v2 {
+        let pu = |s: &str| -> Option<Option<u128>> { if s == "-" { Some(None) } else { Some(Some(u128::from_str_radix(s, 16).ok()?)) } };
+        st.ref_uuid = pu(parts[p])?; p += 1;
+        st.pos = [parse_fbits(parts[p])?, parse_fbits(parts[p + 1])?, parse_fbits(parts[p + 2])?]; p += 3;
+        st.pos2 = [parse_fbits(parts[p])?, parse_fbits(parts[p + 1])?, parse_fbits(parts[p + 2])?]; p += 3;
+        st.value = parse_fbits(parts[p])?; p += 1;
+        st.tamed = parts[p] == "1"; p += 1;
+        st.sitting = parts[p] == "1"; p += 1;
+        st.owner = pu(parts[p])?; p += 1;
+        st.color = parts[p].parse().ok()?; p += 1;
+        st.social = parts[p].parse().ok()?; p += 1;
+        st.anger_ticks = parts[p].parse().ok()?;
+    }
     Some(st)
 }
