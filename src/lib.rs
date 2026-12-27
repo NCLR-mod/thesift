@@ -11,6 +11,8 @@ mod ai_save;
 mod client;
 mod commands;
 mod content;
+mod lair;
+mod lair_templates;
 mod models;
 mod render;
 mod world;
@@ -263,6 +265,29 @@ impl Hooks for Mod {
     fn render_fog(&self, host: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
         client::on_render_fog(host, event);
     }
+    fn visuals(&self, host: &dyn ClientHost, event: &mut VisualsEvent<'_>) {
+        client::on_visuals(host, event);
+    }
+
+    fn register_render_pipelines(
+        &self,
+        _context: &RegistrationContext,
+        event: &mut RegisterRenderPipelinesEvent<'_>,
+    ) {
+        client::register_render_pipelines(event);
+    }
+
+    fn client_setup(&self, host: &mut dyn ClientHost, event: &mut ClientSetupEvent) {
+        client::on_client_setup(host, event);
+    }
+
+    fn client_resources_reloaded(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut ClientResourcesReloadedEvent,
+    ) {
+        client::on_client_resources_reloaded(host, event);
+    }
 
     fn can_player_sleep(&self, host: &mut dyn ServerHost, event: &mut CanPlayerSleepEvent<'_>) {
         world::on_can_player_sleep(host, event);
@@ -313,6 +338,7 @@ impl Hooks for Mod {
         ai::on_server_stopped();
         world::clear_growths();
         worldgen::clear();
+        lair::clear();
     }
 
     fn player_tick_post(&self, host: HostSide<'_>, event: &mut PlayerTickPostEvent) {

@@ -2,13 +2,15 @@
 //! procedural sky dome, fog tint, entity glow layers and particle keys.
 
 use mod_api::*;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::world;
 
 pub const ARRIVAL_SCREEN: &str = "the_sift:arrival";
 pub const DEPARTURE_SCREEN: &str = "the_sift:departure";
 
+const SKY_PIPELINE_ID: &str = "the_sift:sift_sky";
+static SKY_PIPELINE: OnceLock<Mutex<Option<RenderPipelineRef>>> = OnceLock::new();
 static P_SOUL: OnceLock<ParticleKey> = OnceLock::new();
 static P_ICHOR: OnceLock<ParticleKey> = OnceLock::new();
 static P_WAVE: OnceLock<ParticleKey> = OnceLock::new();
@@ -266,6 +268,62 @@ fn build_sky_quads(camera: [f64; 3], ticks: i64, palette: [f32; 3]) -> Vec<World
     quads
 }
 
+pub fn register_render_pipelines(event: &mut RegisterRenderPipelinesEvent<'_>) {
+    let Ok(id) = Identifier::parse(SKY_PIPELINE_ID) else { return };
+    let pipeline = RenderPipeline::new(id.clone(), id, PipelineBlend::Translucent, WorldDepth::Tested)
+        .reads_buffer("sky", 32)
+        .optional();
+    event.pipelines.push(pipeline);
+}
+
+fn refresh_sky_pipeline(host: &dyn ClientHost) {
+    let Ok(id) = Identifier::parse(SKY_PIPELINE_ID) else { return };
+    let resolved = host.render_assets().render_pipeline(&id).ok();
+    *SKY_PIPELINE.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = resolved;
+}
+
+pub fn on_client_setup(host: &mut dyn ClientHost, _event: &mut ClientSetupEvent) {
+    refresh_sky_pipeline(host);
+}
+
+pub fn on_client_resources_reloaded(host: &mut dyn ClientHost, _event: &mut ClientResourcesReloadedEvent) {
+    refresh_sky_pipeline(host);
+}
+
+fn sky_pipeline() -> Option<RenderPipelineRef> {
+    *SKY_PIPELINE.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The six faces of a camera-centred cube (both windings each) used to feed
+/// the procedural sky shader one ray per pixel.
+fn build_sky_cube(camera: [f64; 3], radius: f64) -> Vec<PipelineQuad> {
+    let [cx, cy, cz] = camera;
+    let r = radius;
+    let mut out = Vec::with_capacity(12);
+    let mut add = |p: [[f64; 3]; 4]| {
+        let q = PipelineQuad::spanning(p, 0xFFFFFFFF);
+        let rev = [p[3], p[2], p[1], p[0]];
+        out.push(q);
+        out.push(PipelineQuad::spanning(rev, 0xFFFFFFFF));
+    };
+    // -Z / +Z
+    let z0 = cz - r;
+    let z1 = cz + r;
+    add([[cx - r, cy - r, z0], [cx + r, cy - r, z0], [cx + r, cy + r, z0], [cx - r, cy + r, z0]]);
+    add([[cx - r, cy - r, z1], [cx + r, cy - r, z1], [cx + r, cy + r, z1], [cx - r, cy + r, z1]]);
+    // -X / +X
+    let x0 = cx - r;
+    let x1 = cx + r;
+    add([[x0, cy - r, cz - r], [x0, cy - r, cz + r], [x0, cy + r, cz + r], [x0, cy + r, cz - r]]);
+    add([[x1, cy - r, cz - r], [x1, cy - r, cz + r], [x1, cy + r, cz + r], [x1, cy + r, cz - r]]);
+    // -Y / +Y
+    let y0 = cy - r;
+    let y1 = cy + r;
+    add([[cx - r, y0, cz - r], [cx + r, y0, cz - r], [cx + r, y0, cz + r], [cx - r, y0, cz + r]]);
+    add([[cx - r, y1, cz - r], [cx + r, y1, cz - r], [cx + r, y1, cz + r], [cx - r, y1, cz + r]]);
+    out
+}
+
 pub fn on_render_level_stage(host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
     if event.stage != RenderLevelStage::AfterSky {
         return;
@@ -275,6 +333,25 @@ pub fn on_render_level_stage(host: &dyn ClientHost, event: &mut RenderLevelStage
     }
     let ticks = world::client_level_ticks(host);
     let palette = world::sift_palette(ticks);
+    if let Some(pipeline) = sky_pipeline() {
+        let level = host.client_session().client_level();
+        let rain = level.and_then(|l| l.weather(host)).map(|(r, _)| r).unwrap_or(0.0);
+        let weather = (1.0 - rain * 0.16).clamp(0.0, 1.0);
+        let thrive = world::thrive_blend(ticks) as f32;
+        let day = world::flow_blend(ticks) as f32;
+        let night = world::night_blend(ticks) as f32;
+        let time = (ticks.max(0) as f32) / 20.0;
+        let mut bytes = [0u8; 32];
+        for (i, v) in [time, weather, thrive, day, night, 0.0f32, 0.0, 0.0].iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        if event.draw.write_pipeline_buffer(pipeline, 0, 0, &bytes).is_ok() {
+            let quads = build_sky_cube(event.view.camera, 99.0);
+            if event.draw.pipeline_quads(pipeline, &quads).is_ok() {
+                return;
+            }
+        }
+    }
     let quads = build_sky_quads(event.view.camera, ticks, palette);
     let _ = event.draw.quads(&quads);
 }
@@ -292,6 +369,46 @@ pub fn on_render_fog(host: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
     event.fog.environmental_start = event.fog.environmental_start.min(0.15);
     event.fog.environmental_end = event.fog.environmental_end.min(1.6);
     event.fog.sky_end = event.fog.sky_end.min(0.8);
+}
+
+// ---------------------------------------------------------------------------
+// entity dynamic lights (Horizon `visuals` hook)
+// ---------------------------------------------------------------------------
+
+pub fn on_visuals(host: &dyn ClientHost, event: &mut VisualsEvent<'_>) {
+    if !world::is_sift_client(host) {
+        return;
+    }
+    let Some(level) = host.client_session().client_level() else { return };
+    let Some(player) = host.local_player() else { return };
+    let Some(pos) = player.entity().position(host) else { return };
+    let range = 24.0;
+    let min = [pos[0] - range, pos[1] - range, pos[2] - range];
+    let max = [pos[0] + range, pos[1] + range, pos[2] + range];
+    let Some(entities) = level.entities_in(host, min, max) else { return };
+    let mut lights: Vec<(f64, ColoredLight)> = Vec::new();
+    for entity in entities {
+        let Some(kind) = entity.kind(host) else { continue };
+        let kind = kind.id(host);
+        let (rgb, radius, height) = match kind.as_str() {
+            // Singer carrying the soul block (Lamb: luminance 15).
+            "the_sift:singer" => (0xF2FBFFu32, 15.0f32, 2.35f64),
+            // Echo Golem with its soul block (Lamb: luminance 14).
+            "the_sift:echo_golem" => (0xFFE9B0u32, 14.0f32, 1.45f64),
+            _ => continue,
+        };
+        let Some(epos) = entity.position(host) else { continue };
+        let at = [epos[0], epos[1] + height, epos[2]];
+        let dx = at[0] - pos[0];
+        let dy = at[1] - (pos[1] + 1.2);
+        let dz = at[2] - pos[2];
+        let dist2 = dx * dx + dy * dy + dz * dz;
+        lights.push((dist2, ColoredLight::new(at, rgb, radius, 1.0)));
+    }
+    lights.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    for (_, light) in lights.into_iter().take(8) {
+        event.lights.push(light);
+    }
 }
 
 // ---------------------------------------------------------------------------

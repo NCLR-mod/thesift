@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 horizon-mod-api = { path = "/Users/tiaolou/horizon/crates/horizon-mod-api" }
+flate2 = "1.1"
 
 [package.metadata.horizon]
 sdk = "2da1c007d805b4090fc10812762944a3d1a59667"
