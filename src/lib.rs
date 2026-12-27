@@ -321,6 +321,22 @@ impl Hooks for Mod {
         commands::run(host, event)
     }
 
+    fn living_drops(&self, host: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
+        ai::on_living_drops(host, event)
+    }
+
+    fn player_respawned(&self, host: &mut dyn ServerHost, event: &mut PlayerRespawnedEvent<'_>) {
+        ai::on_player_respawned(host, event.player);
+    }
+
+    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        ai::on_player_logged_in(host, event.player);
+    }
+
+    fn living_change_target(&self, host: &dyn Host, event: &mut LivingChangeTargetEvent<'_>) -> Flow {
+        ai::on_living_change_target(host, event)
+    }
+
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { world_running: true }) {
             world::tick_growths(host);

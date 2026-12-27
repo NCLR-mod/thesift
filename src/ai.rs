@@ -7,7 +7,9 @@
 //! edits are all authoritative server-side.
 
 use mod_api::*;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::ai_save;
 
@@ -20,6 +22,10 @@ pub fn register(r: &mut dyn Registrar) {
     for id in ALL {
         r.wasm_goal::<IdleGoal>(&format!("the_sift:{id}"), 8, false);
     }
+    r.entity_tick_each("the_sift:mini_rift");
+    // The original mod mixes into vanilla Warden: it pets calm DarkSniffers
+    // and never targets Sculker-family mobs. Drive that from entity ticks.
+    r.entity_tick_each("minecraft:warden");
 }
 
 const ALL: &[&str] = &[
@@ -431,6 +437,7 @@ fn src_owner(host: &dyn Host, level: LevelRef, u: Option<u128>) -> Option<Entity
 }
 
 pub fn on_server_tick(host: &mut dyn ServerHost) {
+    tick_recovery(host);
     tick_projectiles(host);
     // Sculker population crowding (every 100 ticks, offset per entity).
     let Some(level) = host.level("minecraft:overworld") else { return };
@@ -489,6 +496,12 @@ pub fn on_server_tick(host: &mut dyn ServerHost) {
 pub fn on_server_stopped() {
     ai_save::reset();
     projs().lock().unwrap().clear();
+    rifts().clear();
+    returns().clear();
+    WARDENS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+    rec.pending.clear();
+    rec.due_at.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -497,6 +510,12 @@ pub fn on_server_stopped() {
 
 pub fn on_entity_tick(host: &mut dyn ServerHost, entity: EntityRef, kind: &str) {
     let _ = next_seed();
+    if kind == "minecraft:warden" {
+        if let (Some(level), Some(mob), Some(pos)) = (entity.level(host), host.mob(entity), entity.position(host)) {
+            tick_warden(host, level, mob, entity, pos);
+        }
+        return;
+    }
     if !kind.starts_with("the_sift:") { return; }
     if matches!(kind, "the_sift:singer" | "the_sift:echo_golem" | "the_sift:monarch") {
         let ticks = entity.level(host).and_then(|l| l.game_time(host)).unwrap_or(0);
@@ -531,6 +550,7 @@ pub fn on_entity_tick(host: &mut dyn ServerHost, entity: EntityRef, kind: &str) 
         "monarch" => tick_monarch(host, level, mob, entity, pos),
         "monarch_echo" => tick_monarch_echo(host, level, mob, entity, pos),
         "siftite_return" => tick_siftite_return(host, level, mob, entity, pos),
+        "mini_rift" => tick_mini_rift(host, level, mob, entity, pos),
         _ => {}
     }
     ai_save::maybe_save(host, entity, Some(mob));
@@ -572,7 +592,14 @@ fn setup_template(host: &mut dyn ServerHost, mob: MobRef, entity: EntityRef, kin
         }
         "the_sift:siftite_return" => {
             let _ = entity.set_no_gravity(host, true);
+            let _ = entity.set_invulnerable(host, true);
             if let Some(l) = host.living(entity) { let _ = l.set_attribute_base(host, "minecraft:movement_speed", 0.4); }
+        }
+        "the_sift:mini_rift" => {
+            let _ = mob.set_persistence_required(host);
+            let _ = mob.set_no_ai(host, true);
+            let _ = entity.set_no_gravity(host, true);
+            let _ = entity.set_invulnerable(host, true);
         }
         _ => {}
     }
@@ -1020,6 +1047,27 @@ fn tick_stalker(host: &mut dyn ServerHost, level: LevelRef, mob: MobRef, entity:
 
 fn tick_dark_sniffer(host: &mut dyn ServerHost, level: LevelRef, mob: MobRef, entity: EntityRef, pos: [f64; 3]) {
     let sid = entity.id();
+    // Being petted by a Warden: cancel sonic sniff, drop combat, sit calm
+    // and look at the Warden.
+    let (pt, pu) = ai_save::with_state(sid, |st| (st.petting_ticks, st.petter));
+    if pt > 0 {
+        ai_save::with_state(sid, |st| {
+            st.petting_ticks = (st.petting_ticks - 1).max(0);
+            st.mode = 0; st.timer = 0; st.pos = [0.0; 3]; st.pos2 = [0.0; 3]; st.value = 0.0; st.flags = 0; st.dirty = true;
+        });
+        set_target(host, mob, None);
+        let _ = mob.set_aggressive(host, false);
+        let _ = mob.living().set_attribute_base(host, "minecraft:movement_speed", 0.1);
+        stop(host, mob);
+        let petter = pu.and_then(|u| level.entity_by_uuid(host, EntityUuid(u)))
+            .filter(|pe| alive_living(host, *pe).is_some() && pe.position(host).is_some_and(|p| dist_sqr(pos, p) <= 576.0));
+        if let Some(pe) = petter {
+            if let Some(pp) = pe.position(host) { look(host, mob, [pp[0], pp[1] + 1.0, pp[2]]); }
+        } else {
+            ai_save::with_state(sid, |st| { st.petter = None; st.petting_ticks = 0; });
+        }
+        return;
+    }
     let (mode, timer, cd, no_contact, origin, dir, age) = ai_save::with_state(sid, |st| {
         (st.mode, st.timer, st.attack_cd, st.hits as i32, st.pos, st.pos2, st.value)
     });
@@ -2279,26 +2327,593 @@ fn tick_monarch_echo(host: &mut dyn ServerHost, level: LevelRef, mob: MobRef, en
 }
 
 // ---------------------------------------------------------------------------
-// Siftite Return (flying item return)
+// Siftite Recovery: death capture, MiniRift, SiftiteReturn
+// (port of SiftiteRecoveryManager + SiftiteDeathMixin + MiniRiftEntity +
+//  SiftiteReturnEntity)
 // ---------------------------------------------------------------------------
 
+/// Every item in `data/the_sift/tags/item/siftite_items.json`.
+const SIFTITE_ITEMS: &[&str] = &[
+    "the_sift:siftslate_siftite_ore",
+    "the_sift:siftite_nugget",
+    "the_sift:siftite_ingot",
+    "the_sift:siftite_upgrade_smithing_template",
+    "the_sift:siftite_sword",
+    "the_sift:siftite_shovel",
+    "the_sift:siftite_pickaxe",
+    "the_sift:siftite_axe",
+    "the_sift:siftite_hoe",
+    "the_sift:siftite_spear",
+    "the_sift:siftite_helmet",
+    "the_sift:siftite_chestplate",
+    "the_sift:siftite_leggings",
+    "the_sift:siftite_boots",
+    "the_sift:soulshale_siftite_ore",
+    "the_sift:siftite_block",
+];
+
+fn can_recover_item(host: &dyn Host, stack: &ItemStack) -> bool {
+    let id = stack.item().id(host);
+    SIFTITE_ITEMS.contains(&id.as_str())
+}
+
+struct RecoveryData {
+    pending: HashMap<u128, Vec<ItemStack>>,
+    due_at: HashMap<u128, i64>,
+}
+
+static RECOVERY: OnceLock<Mutex<RecoveryData>> = OnceLock::new();
+fn recovery() -> &'static Mutex<RecoveryData> {
+    RECOVERY.get_or_init(|| Mutex::new(RecoveryData { pending: HashMap::new(), due_at: HashMap::new() }))
+}
+
+struct RiftState {
+    owner: Option<u128>,
+    pending: Vec<ItemStack>,
+    batch_order: i64,
+    next_idx: i64,
+    closing: i32,
+    age: i32,
+}
+
+static RIFTS: OnceLock<Mutex<HashMap<u32, RiftState>>> = OnceLock::new();
+fn rifts() -> MutexGuard<'static, HashMap<u32, RiftState>> {
+    RIFTS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Clone)]
+struct ReturnState {
+    owner: Option<u128>,
+    order: i64,
+    stack: ItemStack,
+    age: i32,
+}
+
+static RETURNS: OnceLock<Mutex<HashMap<u32, ReturnState>>> = OnceLock::new();
+fn returns() -> MutexGuard<'static, HashMap<u32, ReturnState>> {
+    RETURNS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `SiftiteDeathMixin` -> `SiftiteRecoveryManager.captureOnDeath`. The
+/// original removes the protected stacks right before the death loot is
+/// dropped; filtering the drop list is equivalent and also protects armour
+/// and off-hand slots.
+pub fn on_living_drops(host: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
+    if event.kind != "minecraft:player" { return Flow::Continue; }
+    let Some(uuid) = event.player else { return Flow::Continue; };
+    let mut captured: Vec<ItemStack> = Vec::new();
+    event.drops.retain(|d| {
+        if can_recover_item(host, &d.stack) {
+            captured.push(d.stack.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if !captured.is_empty() {
+        let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+        rec.pending.entry(uuid).or_default().extend(captured);
+        rec.due_at.remove(&uuid);
+    }
+    Flow::Continue
+}
+
+fn player_level_time(host: &dyn Host, uuid: u128) -> i64 {
+    host.player(uuid)
+        .and_then(|p| p.entity().level(host))
+        .and_then(|l| l.game_time(host))
+        .or_else(|| host.level("minecraft:overworld").and_then(|l| l.game_time(host)))
+        .unwrap_or(0)
+}
+
+pub fn on_player_respawned(host: &mut dyn ServerHost, uuid: u128) {
+    let has = recovery().lock().unwrap_or_else(|e| e.into_inner()).pending.get(&uuid).is_some_and(|v| !v.is_empty());
+    if !has { return; }
+    let due = player_level_time(host, uuid) + 40;
+    recovery().lock().unwrap_or_else(|e| e.into_inner()).due_at.insert(uuid, due);
+}
+
+pub fn on_player_logged_in(host: &mut dyn ServerHost, uuid: u128) {
+    let has = recovery().lock().unwrap_or_else(|e| e.into_inner()).pending.get(&uuid).is_some_and(|v| !v.is_empty());
+    if !has { return; }
+    let due = player_level_time(host, uuid) + 40;
+    recovery().lock().unwrap_or_else(|e| e.into_inner()).due_at.entry(uuid).or_insert(due);
+}
+
+fn player_alive(host: &dyn Host, pl: PlayerRef) -> bool {
+    let e = pl.entity();
+    host.living(e).map(|l| l.health(host).unwrap_or(0.0) > 0.0)
+        .unwrap_or_else(|| e.is_alive(host) == Some(true))
+}
+
+fn spawn_mini_rift(host: &mut dyn ServerHost, pl: PlayerRef, uuid: u128, stacks: Vec<ItemStack>, batch_order: i64) -> bool {
+    let e = pl.entity();
+    let Some(level) = e.level(host) else { return false; };
+    let Some(origin) = e.position(host) else { return false; };
+    let mut pos = [origin[0] + 1.55, origin[1] + 0.75, origin[2]];
+    for i in 0..8 {
+        let angle = i as f64 * std::f64::consts::PI / 4.0;
+        let cand = [origin[0] + angle.cos() * 1.55, origin[1] + 0.75, origin[2] + angle.sin() * 1.55];
+        let bp = floor(cand);
+        if block_name(host, level, bp) == "minecraft:air"
+            && block_name(host, level, [bp[0], bp[1] + 1, bp[2]]) == "minecraft:air"
+        {
+            pos = cand;
+            break;
+        }
+    }
+    let Some(rift) = level.spawn_mob(host, "the_sift:mini_rift", pos, SpawnReason::MobSummoned) else { return false; };
+    rifts().insert(rift.id(), RiftState {
+        owner: Some(uuid),
+        pending: stacks,
+        batch_order,
+        next_idx: 0,
+        closing: 0,
+        age: 0,
+    });
+    true
+}
+
+/// Runs every server tick from `on_server_tick`.
+pub fn tick_recovery(host: &mut dyn ServerHost) {
+    let mut ready: Vec<(u128, i64)> = Vec::new();
+    {
+        let rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+        if rec.due_at.is_empty() { return; }
+        for (&uuid, &due) in rec.due_at.iter() {
+            let Some(pl) = host.player(uuid) else { continue; };
+            if !player_alive(host, pl) { continue; }
+            let now = player_level_time(host, uuid);
+            if now >= due { ready.push((uuid, now)); }
+        }
+    }
+    for (uuid, now) in ready {
+        let stacks = {
+            let rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+            rec.pending.get(&uuid).cloned().unwrap_or_default()
+        };
+        if stacks.is_empty() {
+            recovery().lock().unwrap_or_else(|e| e.into_inner()).due_at.remove(&uuid);
+            continue;
+        }
+        let Some(pl) = host.player(uuid) else { continue; };
+        if spawn_mini_rift(host, pl, uuid, stacks, now) {
+            let mut rec = recovery().lock().unwrap_or_else(|e| e.into_inner());
+            rec.pending.remove(&uuid);
+            rec.due_at.remove(&uuid);
+        }
+    }
+}
+
+fn same_dim(host: &dyn Host, a: LevelRef, b: LevelRef) -> bool {
+    match (a.dimension().id(host), b.dimension().id(host)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn tick_mini_rift(host: &mut dyn ServerHost, level: LevelRef, mob: MobRef, entity: EntityRef, pos: [f64; 3]) {
+    let _ = mob.set_no_ai(host, true);
+    let _ = mob.set_persistence_required(host);
+    let _ = entity.set_no_gravity(host, true);
+    let _ = entity.set_invulnerable(host, true);
+    let _ = entity.set_velocity(host, [0.0; 3]);
+    let id = entity.id();
+    // age / closing
+    let (owner, age, batch_order, next_idx, first_stack, pending_empty) = {
+        let mut map = rifts();
+        let Some(st) = map.get_mut(&id) else { return; };
+        st.age += 1;
+        if st.closing > 0 {
+            st.closing += 1;
+            if st.closing > 12 {
+                map.remove(&id);
+                drop(map);
+                let _ = entity.discard(host);
+            }
+            return;
+        }
+        (st.owner, st.age, st.batch_order, st.next_idx, st.pending.first().cloned(), st.pending.is_empty())
+    };
+    // Follow the owner across dimensions.
+    if let Some(owner_u) = owner {
+        if let Some(pl) = host.player(owner_u) {
+            let pe = pl.entity();
+            if player_alive(host, pl) {
+                if let Some(olevel) = pe.level(host) {
+                    if !same_dim(host, olevel, level) {
+                        if let Some(op) = pe.position(host) {
+                            let npos = [op[0] + 1.55, op[1] + 0.75, op[2]];
+                            if let Some(nr) = olevel.spawn_mob(host, "the_sift:mini_rift", npos, SpawnReason::MobSummoned) {
+                                let mut map = rifts();
+                                if let Some(mut st) = map.remove(&id) {
+                                    st.closing = 0;
+                                    map.insert(nr.id(), st);
+                                }
+                                drop(map);
+                                let _ = entity.discard(host);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Emit one SiftiteReturn every 5 ticks after the 12-tick opening.
+    if age >= 12 && age % 5 == 0 {
+        if let Some(stack) = first_stack {
+            let order = (batch_order << 16) + next_idx;
+            if let Some(ret) = level.spawn_mob(host, "the_sift:siftite_return", pos, SpawnReason::MobSummoned) {
+                let _ = ret.set_no_gravity(host, true);
+                let _ = ret.set_invulnerable(host, true);
+                returns().insert(ret.id(), ReturnState { owner, order, stack, age: 0 });
+                let mut map = rifts();
+                if let Some(st) = map.get_mut(&id) {
+                    if !st.pending.is_empty() {
+                        st.pending.remove(0);
+                        st.next_idx += 1;
+                    }
+                }
+            }
+        }
+    }
+    // Close when everything was emitted.
+    if age >= 12 && pending_empty {
+        if let Some(st) = rifts().get_mut(&id) {
+            if st.closing == 0 { st.closing = 1; }
+        }
+    }
+}
+
+fn max_stack_for(host: &dyn Host, stack: &ItemStack) -> u32 {
+    host.max_stack_size(stack.item()).unwrap_or(64).max(1)
+}
+
+/// `SiftiteReturnEntity.canFitAny`: an empty main slot or a matching stack
+/// with room. Uses live slot numbers 0..35.
+fn can_fit_any(host: &dyn Host, pl: PlayerRef, incoming: &ItemStack) -> bool {
+    let Some(slots) = pl.inventory_slots(host) else { return false; };
+    let max = max_stack_for(host, incoming);
+    let mut used = 0u64;
+    for (s, st) in slots.iter() {
+        if *s >= 36 { continue; }
+        used |= 1u64 << *s;
+        if st.is_stackable_with(incoming) && st.count() < max { return true; }
+    }
+    (0..36u32).any(|s| used & (1u64 << s) == 0)
+}
+
+/// `Inventory.add(remaining)`: fill matching stacks, then empty slots, return
+/// the leftover (None when everything went in).
+fn add_to_inventory(host: &mut dyn ServerHost, pl: PlayerRef, stack: &ItemStack) -> Option<ItemStack> {
+    let Some(slots) = pl.inventory_slots(host) else { return Some(stack.clone()); };
+    let max = max_stack_for(host, stack);
+    let mut rem = stack.count();
+    let mut used: HashMap<u32, ItemStack> = slots.into_iter().filter(|(s, _)| *s < 36).collect();
+    let mut keys: Vec<u32> = used.keys().copied().collect();
+    keys.sort();
+    for s in keys {
+        if rem == 0 { break; }
+        let Some(ex) = used.get(&s).cloned() else { continue; };
+        if ex.is_stackable_with(stack) && ex.count() < max {
+            let add = (max - ex.count()).min(rem);
+            let mut ns = ex.clone();
+            if ns.set_count(ex.count() + add).is_ok() && pl.set_inventory_slot(host, s, Some(ns)).is_ok() {
+                rem -= add;
+            }
+        }
+    }
+    if rem > 0 {
+        for s in 0..36u32 {
+            if rem == 0 { break; }
+            if used.contains_key(&s) { continue; }
+            let add = max.min(rem);
+            let mut ns = stack.clone();
+            if ns.set_count(add).is_err() { continue; }
+            if pl.set_inventory_slot(host, s, Some(ns)).is_ok() {
+                rem -= add;
+                used.insert(s, stack.clone());
+            }
+        }
+    }
+    if rem == 0 {
+        None
+    } else if rem == stack.count() {
+        Some(stack.clone())
+    } else {
+        let mut ns = stack.clone();
+        let _ = ns.set_count(rem);
+        Some(ns)
+    }
+}
+
+/// `hasEarlierDelivery`: among live SiftiteReturn entities of the same owner
+/// in this dimension, is there one with a smaller deliveryOrder?
+fn has_earlier_delivery(host: &mut dyn ServerHost, level: LevelRef, center: [f64; 3], owner_u: u128, my_order: i64, my_id: u32) -> bool {
+    let ents = find_entities(host, level, center, 96.0, 96.0);
+    let map = returns();
+    for e in ents {
+        if e.id() == my_id { continue; }
+        let Some(st) = map.get(&e.id()) else { continue; };
+        if st.owner != Some(owner_u) { continue; }
+        if st.order < my_order { return true; }
+        if st.order == my_order && e.id() < my_id { return true; }
+    }
+    false
+}
+
 fn tick_siftite_return(host: &mut dyn ServerHost, level: LevelRef, _mob: MobRef, entity: EntityRef, pos: [f64; 3]) {
-    // No MiniRift spawner exists in this port; when present, drift toward the
-    // nearest player's chest and vanish on arrival (items are delivered by
-    // whoever spawned it).
-    let Some((_, _pe, pp)) = nearest_player_where(host, level, pos, 64.0, false) else { return };
-    let target = [pp[0], pp[1] + 0.62 * 1.8, pp[2]];
-    let d2 = dist_sqr(pos, target);
-    let cur = entity.velocity(host).unwrap_or([0.0; 3]);
-    let want = norm(sub(target, pos));
-    let mut v = [cur[0] * 0.65 + want[0] * 0.12, cur[1] * 0.65 + want[1] * 0.12, cur[2] * 0.65 + want[2] * 0.12];
-    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if l > 1.25 { v = mul(v, 1.25 / l); }
+    let _ = entity.set_no_gravity(host, true);
+    let _ = entity.set_invulnerable(host, true);
+    let id = entity.id();
+    let Some((owner, order, stack)) = returns().get(&id).map(|s| (s.owner, s.order, s.stack.clone())) else {
+        return;
+    };
+    {
+        let mut map = returns();
+        if let Some(st) = map.get_mut(&id) { st.age += 1; }
+    }
+    let Some(owner_u) = owner else { let _ = entity.discard(host); return; };
+    let Some(pl) = host.player(owner_u) else {
+        let _ = entity.set_velocity(host, [0.0; 3]);
+        return;
+    };
+    let pe = pl.entity();
+    if !player_alive(host, pl) {
+        let _ = entity.set_velocity(host, [0.0; 3]);
+        return;
+    }
+    let Some(olevel) = pe.level(host) else { return; };
+    if !same_dim(host, olevel, level) {
+        // Re-create in the owner's dimension, carrying the same item.
+        let Some(op) = pe.position(host) else { return; };
+        let npos = [op[0], op[1] + 0.75, op[2]];
+        if let Some(ne) = olevel.spawn_mob(host, "the_sift:siftite_return", npos, SpawnReason::MobSummoned) {
+            let _ = ne.set_no_gravity(host, true);
+            let _ = ne.set_invulnerable(host, true);
+            returns().insert(ne.id(), ReturnState { owner, order, stack, age: 0 });
+            returns().remove(&id);
+            let _ = entity.discard(host);
+        }
+        return;
+    }
+    let Some(op) = pe.position(host) else { return; };
+    let bb_h = pe.dimensions(host).map(|d| d[1]).unwrap_or(1.8);
+    let center = [op[0], op[1] + bb_h * 0.62, op[2]];
+    let waiting = has_earlier_delivery(host, level, pos, owner_u, order, id);
+    let mut current = stack.clone();
+    if !waiting && dist_sqr(pos, center) <= 0.4225 {
+        // Deliver as much as fits.
+        let leftover = add_to_inventory(host, pl, &current);
+        match leftover {
+            None => {
+                returns().remove(&id);
+                let _ = entity.discard(host);
+                return;
+            }
+            Some(rem) => {
+                if rem.count() != current.count() {
+                    current = rem;
+                    if let Some(st) = returns().get_mut(&id) { st.stack = current.clone(); }
+                }
+                // else: nothing fit, keep circulating
+            }
+        }
+    }
+    let inventory_full = waiting || !can_fit_any(host, pl, &current);
+    let age = returns().get(&id).map(|s| s.age).unwrap_or(0);
+    let dest = if inventory_full {
+        let angle = age as f64 * 0.17 + ((id & 0xF) as f64) * 0.39;
+        [center[0] + angle.cos() * 1.65, center[1] + 0.35 + (angle * 1.7).sin() * 0.35, center[2] + angle.sin() * 1.65]
+    } else {
+        center
+    };
+    let delta = sub(dest, pos);
+    let k = if inventory_full { 0.3 } else { 0.38 };
+    let desired = mul(delta, k);
+    let old = entity.velocity(host).unwrap_or([0.0; 3]);
+    let mut v = add(mul(old, 0.65), mul(desired, 0.35));
+    let max_speed = if inventory_full { 0.45 } else { 1.25 };
+    let l2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if l2 > max_speed * max_speed { v = mul(v, max_speed / l2.sqrt()); }
     let _ = entity.set_velocity(host, v);
-    if d2 <= 0.65 * 0.65 { let _ = entity.discard(host); }
+    if age % 2 == 0 {
+        crate::client::emit_vanilla_particle(host, level, "end_rod", pos, [0.03, 0.03, 0.03], 0.005);
+    }
 }
 
 // ---------------------------------------------------------------------------
+// Warden <-> DarkSniffer petting (port of WardenDarkSnifferMixin)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct WardenState {
+    target: Option<u128>,
+    petting_ticks: i32,
+    approach_ticks: i32,
+    cooldown: i32,
+}
+
+static WARDENS: OnceLock<Mutex<HashMap<u32, WardenState>>> = OnceLock::new();
+
+fn warden_state(id: u32) -> WardenState {
+    WARDENS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+        .get(&id).copied().unwrap_or(WardenState { target: None, petting_ticks: 0, approach_ticks: 0, cooldown: -1 })
+}
+fn warden_with<R>(id: u32, f: impl FnOnce(&mut WardenState) -> R) -> R {
+    let mut map = WARDENS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let st = map.entry(id).or_insert(WardenState { target: None, petting_ticks: 0, approach_ticks: 0, cooldown: -1 });
+    f(st)
+}
+
+fn warden_calm(host: &dyn Host, mob: MobRef, entity: EntityRef) -> bool {
+    if entity.is_alive(host) == Some(false) { return false; }
+    if mob.target(host).is_some() { return false; }
+    if mob.is_aggressive(host) == Some(true) { return false; }
+    if let Some(p) = entity.pose(host) {
+        if p != "standing" { return false; }
+    }
+    true
+}
+
+fn sniffer_available(host: &dyn Host, e: EntityRef) -> bool {
+    if kind_id(host, e) != "the_sift:dark_sniffer" { return false; }
+    if alive_living(host, e).is_none() { return false; }
+    let Some(m) = host.mob(e) else { return false; };
+    if m.is_aggressive(host) == Some(true) || m.target(host).is_some() { return false; }
+    ai_save::with_state(e.id(), |st| st.petting_ticks <= 0 && st.petter.is_none())
+}
+
+fn sniffer_begin_petting(host: &mut dyn ServerHost, sniffer: EntityRef, petter: Option<u128>, duration: i32) {
+    ai_save::with_state(sniffer.id(), |st| {
+        st.petter = petter;
+        if duration > st.petting_ticks { st.petting_ticks = duration; }
+        st.dirty = true;
+    });
+    if let Some(m) = host.mob(sniffer) {
+        let _ = m.set_target(host, None);
+        let _ = m.set_aggressive(host, false);
+        let _ = m.stop(host);
+    }
+    ai_save::with_state(sniffer.id(), |st| { st.mode = 0; st.timer = 0; st.pos = [0.0; 3]; st.pos2 = [0.0; 3]; st.value = 0.0; st.flags = 0; });
+}
+
+fn sniffer_end_petting(host: &mut dyn ServerHost, sniffer: EntityRef) {
+    ai_save::with_state(sniffer.id(), |st| { st.petter = None; st.petting_ticks = 0; st.dirty = true; });
+    let _ = host;
+}
+
+fn warden_stop_petting(host: &mut dyn ServerHost, level: LevelRef, warden_id: u32, target_uuid: Option<u128>, completed: bool) {
+    if let Some(tu) = target_uuid {
+        if let Some(e) = level.entity_by_uuid(host, EntityUuid(tu)) {
+            sniffer_end_petting(host, e);
+        }
+    }
+    let cd = if completed { 2400 + rnd(2401) as i32 } else { 600 + rnd(601) as i32 };
+    warden_with(warden_id, |st| {
+        st.target = None;
+        st.petting_ticks = 0;
+        st.approach_ticks = 0;
+        st.cooldown = cd;
+    });
+}
+
+fn tick_warden(host: &mut dyn ServerHost, level: LevelRef, mob: MobRef, entity: EntityRef, pos: [f64; 3]) {
+    let id = entity.id();
+    // Warden must never keep a Sculker-family target (canTargetEntity mixin).
+    if let Some(t) = mob.target(host) {
+        let te = t.entity();
+        if te.id() != entity.id() && is_sculker(host, te) {
+            let _ = mob.set_target(host, None);
+        }
+    }
+    let mut st = warden_state(id);
+    let calm = warden_calm(host, mob, entity);
+    if let Some(tu) = st.target {
+        // Active petting / approach phase.
+        let target = level.entity_by_uuid(host, EntityUuid(tu)).filter(|e| kind_id(host, *e) == "the_sift:dark_sniffer");
+        let valid = target.is_some_and(|te| {
+            alive_living(host, te).is_some()
+                && same_dim(host, te.level(host).unwrap_or(level), level)
+                && te.position(host).is_some_and(|tp| dist_sqr(pos, tp) <= 324.0)
+        }) && calm;
+        if !valid {
+            warden_stop_petting(host, level, id, Some(tu), false);
+            return;
+        }
+        let te = target.unwrap();
+        let Some(tp) = te.position(host) else { return; };
+        look(host, mob, [tp[0], tp[1] + 1.0, tp[2]]);
+        let wu = entity_uuid(host, entity);
+        sniffer_begin_petting(host, te, wu, 12);
+        if dist_sqr(pos, tp) > 12.25 {
+            st.approach_ticks += 1;
+            if st.approach_ticks > 240 {
+                warden_stop_petting(host, level, id, Some(tu), false);
+                return;
+            }
+            warden_with(id, |s| { s.approach_ticks = st.approach_ticks; });
+            move_to(host, mob, tp, 0.55);
+            return;
+        }
+        stop(host, mob);
+        if st.petting_ticks % 20 == 8 {
+            let bh = te.dimensions(host).map(|d| d[1]).unwrap_or(1.8);
+            crate::client::emit_vanilla_particle(host, level, "heart",
+                [tp[0], tp[1] + bh + 0.35, tp[2]], [0.18, 0.08, 0.18], 0.0);
+        }
+        st.petting_ticks += 1;
+        warden_with(id, |s| { s.petting_ticks = st.petting_ticks; });
+        if st.petting_ticks >= 100 {
+            warden_stop_petting(host, level, id, Some(tu), true);
+        }
+        return;
+    }
+    // Idle: cooldown then search, only while completely calm.
+    if st.cooldown < 0 {
+        st.cooldown = 800 + rnd(801) as i32;
+        warden_with(id, |s| s.cooldown = st.cooldown);
+    }
+    if st.cooldown > 0 {
+        st.cooldown -= 1;
+        warden_with(id, |s| s.cooldown = st.cooldown);
+        return;
+    }
+    if !calm { return; }
+    let mut best: Option<(f64, EntityRef)> = None;
+    for e in find_entities(host, level, pos, 18.0, 18.0) {
+        if e.id() == id { continue; }
+        if !sniffer_available(host, e) { continue; }
+        let Some(ep) = e.position(host) else { continue; };
+        let d = dist_sqr(pos, ep);
+        if d <= 18.0 * 18.0 && best.is_none_or(|(bd, _)| d < bd) { best = Some((d, e)); }
+    }
+    let Some((_, cand)) = best else {
+        let cd = 300 + rnd(301) as i32;
+        warden_with(id, |s| s.cooldown = cd);
+        return;
+    };
+    let Some(cu) = entity_uuid(host, cand) else { return; };
+    let wu = entity_uuid(host, entity);
+    sniffer_begin_petting(host, cand, wu, 260);
+    warden_with(id, |s| {
+        s.target = Some(cu);
+        s.approach_ticks = 0;
+        s.petting_ticks = 0;
+    });
+}
+
+/// `living_change_target`: Warden must never choose a Sculker-family mob.
+pub fn on_living_change_target(host: &dyn Host, event: &mut LivingChangeTargetEvent<'_>) -> Flow {
+    if kind_id(host, event.mob.entity()) != "minecraft:warden" { return Flow::Continue; }
+    let bad = event.new_target.as_ref().is_some_and(|l| is_sculker(host, l.entity()));
+    if bad { *event.new_target = None; }
+    Flow::Continue
+}
+
+// ---------------------------------------------------------------------------
+// interactions (Blub tame/feed/sit, Nuzzle dye, Singer barter)// ---------------------------------------------------------------------------
 // interactions (Blub tame/feed/sit, Nuzzle dye, Singer barter)
 // ---------------------------------------------------------------------------
 

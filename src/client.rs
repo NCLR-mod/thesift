@@ -14,11 +14,28 @@ static SKY_PIPELINE: OnceLock<Mutex<Option<RenderPipelineRef>>> = OnceLock::new(
 static P_SOUL: OnceLock<ParticleKey> = OnceLock::new();
 static P_ICHOR: OnceLock<ParticleKey> = OnceLock::new();
 static P_WAVE: OnceLock<ParticleKey> = OnceLock::new();
+static P_END_ROD: OnceLock<ParticleKey> = OnceLock::new();
+static P_HEART: OnceLock<ParticleKey> = OnceLock::new();
 
 pub fn register_particles(r: &mut dyn Registrar) {
     let _ = P_SOUL.set(r.particle_key("the_sift:soul_fragment"));
     let _ = P_ICHOR.set(r.particle_key("the_sift:ichor_soul_surface"));
     let _ = P_WAVE.set(r.particle_key("the_sift:singer_sound_wave"));
+    let _ = P_END_ROD.set(r.particle_key("minecraft:end_rod"));
+    let _ = P_HEART.set(r.particle_key("minecraft:heart"));
+}
+
+/// Server-side particle used by SiftiteReturn (END_ROD trail) and the Warden
+/// petting hearts. Unknown particle keys are ignored.
+pub fn emit_vanilla_particle(host: &mut dyn ServerHost, level: LevelRef, which: &str, at: [f64; 3], spread: [f64; 3], speed: f64) {
+    let key = match which {
+        "end_rod" => &P_END_ROD,
+        "heart" => &P_HEART,
+        _ => return,
+    };
+    let Some(particle) = key.get().copied() else { return };
+    let options = ParticleOptions::simple(particle);
+    let _ = level.send_particles(host, &options, None, at, spread, speed, 1);
 }
 
 pub fn emit_ambient_particles(host: &mut dyn ServerHost, entity: EntityRef, kind: &str) {

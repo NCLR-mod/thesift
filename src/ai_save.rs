@@ -57,6 +57,11 @@ pub struct AiState {
     pub social: i64,
     pub anger_ticks: i32,
     pub goals_reset: bool,
+    // --- Siftite recovery / Warden petting (AI v3) ---
+    pub petting_ticks: i32,
+    pub petter: Option<u128>,
+    pub delivery_order: i64,
+    pub delivery_owner: Option<u128>,
 }
 
 impl Default for AiState {
@@ -97,6 +102,10 @@ impl Default for AiState {
             social: 0,
             anger_ticks: 0,
             goals_reset: false,
+            petting_ticks: 0,
+            petter: None,
+            delivery_order: 0,
+            delivery_owner: None,
         }
     }
 }
@@ -221,6 +230,10 @@ fn is_meaningful(st: &AiState) -> bool {
         || st.color != 0
         || st.social != 0
         || st.anger_ticks != 0
+        || st.petting_ticks != 0
+        || st.petter.is_some()
+        || st.delivery_order != 0
+        || st.delivery_owner.is_some()
 }
 
 fn write_tag(host: &mut dyn ServerHost, entity: EntityRef, value: &str) {
@@ -298,6 +311,14 @@ fn encode(st: &AiState) -> String {
     parts.push(st.color.to_string());
     parts.push(st.social.to_string());
     parts.push(st.anger_ticks.to_string());
+    let petter = st.petter.map_or_else(|| "-".to_string(), |u| format!("{u:x}"));
+    let downer = st.delivery_owner.map_or_else(|| "-".to_string(), |u| format!("{u:x}"));
+    parts.push(st.petting_ticks.to_string());
+    parts.push(petter);
+    parts.push(st.delivery_order.to_string());
+    parts.push(downer);
+    let count = parts.len() - 1;
+    parts[0] = format!("{TAG_PREFIX}3");
     parts.join(",")
 }
 
@@ -305,7 +326,8 @@ fn decode(tag: &str) -> Option<AiState> {
     let parts: Vec<&str> = tag.split(',').collect();
     let head = format!("{TAG_PREFIX}{TAG_VERSION}");
     let v2 = format!("{TAG_PREFIX}2");
-    if !(parts[0] == head && parts.len() == 24) && !(parts[0] == v2 && parts.len() == 38) {
+    let v3 = format!("{TAG_PREFIX}3");
+    if !(parts[0] == head && parts.len() == 24) && !(parts[0] == v2 && parts.len() == 38) && !(parts[0] == v3 && parts.len() == 42) {
         return None;
     }
     let target_uuid = match parts[1] {
@@ -335,7 +357,7 @@ fn decode(tag: &str) -> Option<AiState> {
         w.attempts = parts[p + 6].parse().ok()?;
         p += 7;
     }
-    if parts[0] == v2 {
+    if parts[0] == v2 || parts[0] == v3 {
         let pu = |s: &str| -> Option<Option<u128>> { if s == "-" { Some(None) } else { Some(Some(u128::from_str_radix(s, 16).ok()?)) } };
         st.ref_uuid = pu(parts[p])?; p += 1;
         st.pos = [parse_fbits(parts[p])?, parse_fbits(parts[p + 1])?, parse_fbits(parts[p + 2])?]; p += 3;
@@ -346,7 +368,13 @@ fn decode(tag: &str) -> Option<AiState> {
         st.owner = pu(parts[p])?; p += 1;
         st.color = parts[p].parse().ok()?; p += 1;
         st.social = parts[p].parse().ok()?; p += 1;
-        st.anger_ticks = parts[p].parse().ok()?;
+        st.anger_ticks = parts[p].parse().ok()?; p += 1;
+        if parts[0] == v3 {
+            st.petting_ticks = parts[p].parse().ok()?; p += 1;
+            st.petter = pu(parts[p])?; p += 1;
+            st.delivery_order = parts[p].parse().ok()?; p += 1;
+            st.delivery_owner = pu(parts[p])?;
+        }
     }
     Some(st)
 }
