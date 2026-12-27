@@ -1,5 +1,27 @@
 {
   "textures": [
     "the_sift:sound_wave"
-  ]
+  ],
+  "horizon:behaviour": {
+    "velocity": [
+      0.0,
+      0.015,
+      0.0
+    ],
+    "velocity_jitter": [
+      0.01,
+      0.01,
+      0.01
+    ],
+    "friction": 0.985,
+    "lifetime": 45,
+    "size": [
+      0.1,
+      0.75
+    ],
+    "alpha": [
+      0.8,
+      0.0
+    ]
+  }
 }

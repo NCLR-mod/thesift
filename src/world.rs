@@ -171,6 +171,36 @@ pub fn on_can_player_sleep(host: &mut dyn ServerHost, event: &mut CanPlayerSleep
     }
 }
 
+/// Whether the client is currently in the Sift dimension.
+pub fn is_sift_client(host: &dyn ClientHost) -> bool {
+    let Some(level) = host.client_session().client_level() else { return false };
+    level.dimension().id(host).as_deref() == Some(SIFT)
+}
+
+/// The client level's game time, or 0 when no level is loaded.
+pub fn client_level_ticks(host: &dyn ClientHost) -> i64 {
+    let Some(level) = host.client_session().client_level() else { return 0 };
+    level.game_time(host).unwrap_or(0)
+}
+
+/// The blended Sift sky colour for the current tide.
+pub fn sift_palette(ticks: i64) -> [f32; 3] {
+    let thrive = thrive_blend(ticks);
+    let flow = flow_blend(ticks);
+    let night = night_blend(ticks);
+    let total = (thrive + flow + night).max(0.001);
+    let colors = [
+        [0.28f32, 0.66, 0.72], // Thrive: clear teal day
+        [0.52f32, 0.46, 0.62], // Flow: violet-rose afternoon
+        [0.05f32, 0.07, 0.16], // Endure: deep indigo night
+    ];
+    let mut out = [0.0f32; 3];
+    for i in 0..3 {
+        out[i] = (colors[0][i] * thrive + colors[1][i] * flow + colors[2][i] * night) / total;
+    }
+    out
+}
+
 pub fn on_sky_environment(host: &dyn ClientHost, event: &mut SkyEnvironmentEvent) {
     let Some(level) = host.client_session().client_level() else { return };
     let Some(dim) = level.dimension().id(host) else { return };
@@ -186,17 +216,9 @@ pub fn on_compute_sky_color(host: &dyn ClientHost, event: &mut ComputeSkyColorEv
         return;
     }
     let ticks = level.game_time(host).unwrap_or(0);
-    let thrive = thrive_blend(ticks);
-    let flow = flow_blend(ticks);
-    let night = night_blend(ticks);
-    let total = (thrive + flow + night).max(0.001);
-    let colors = [
-        [0.28f32, 0.66, 0.72], // Thrive: clear teal day
-        [0.52f32, 0.46, 0.62], // Flow: violet-rose afternoon
-        [0.05f32, 0.07, 0.16], // Endure: deep indigo night
-    ];
+    let palette = sift_palette(ticks);
     for i in 0..3 {
-        *event.rgb.get_mut(i).unwrap_or(&mut 0.0) = (colors[0][i] * thrive + colors[1][i] * flow + colors[2][i] * night) / total;
+        *event.rgb.get_mut(i).unwrap_or(&mut 0.0) = palette[i];
     }
 }
 

@@ -88,6 +88,12 @@ pub fn on_entity_tick(host: &mut dyn ServerHost, entity: EntityRef, kind: &str) 
     if !kind.starts_with("the_sift:") {
         return;
     }
+    if matches!(kind, "the_sift:singer" | "the_sift:echo_golem" | "the_sift:monarch") {
+        let ticks = entity.level(host).and_then(|level| level.game_time(host)).unwrap_or(0);
+        if (ticks + i64::from(entity.id())).rem_euclid(6) == 0 {
+            crate::client::emit_ambient_particles(host, entity, kind);
+        }
+    }
     let mob = host.mob(entity);
     if let Some(mob) = mob {
         run_requests(host, mob);

@@ -1,5 +1,27 @@
 {
   "textures": [
     "the_sift:sift_portal_fragment"
-  ]
+  ],
+  "horizon:behaviour": {
+    "velocity": [
+      0.0,
+      0.02,
+      0.0
+    ],
+    "velocity_jitter": [
+      0.01,
+      0.005,
+      0.01
+    ],
+    "friction": 0.995,
+    "lifetime": 100,
+    "size": [
+      0.2,
+      1.4
+    ],
+    "alpha": [
+      0.5,
+      0.0
+    ]
+  }
 }

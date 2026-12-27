@@ -4,5 +4,28 @@
     "the_sift:ichor_splash_1",
     "the_sift:ichor_splash_2",
     "the_sift:ichor_splash_3"
-  ]
+  ],
+  "horizon:behaviour": {
+    "velocity": [
+      0.0,
+      0.12,
+      0.0
+    ],
+    "velocity_jitter": [
+      0.05,
+      0.05,
+      0.05
+    ],
+    "gravity": 0.9,
+    "friction": 0.97,
+    "lifetime": 24,
+    "size": [
+      0.1,
+      0.04
+    ],
+    "alpha": [
+      0.9,
+      0.0
+    ]
+  }
 }

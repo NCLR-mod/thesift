@@ -3,5 +3,28 @@
     "minecraft:generic_5",
     "minecraft:generic_6",
     "minecraft:generic_7"
-  ]
+  ],
+  "horizon:behaviour": {
+    "velocity": [
+      0.0,
+      0.02,
+      0.0
+    ],
+    "velocity_jitter": [
+      0.02,
+      0.01,
+      0.02
+    ],
+    "gravity": 0.6,
+    "friction": 0.95,
+    "lifetime": 40,
+    "size": [
+      0.12,
+      0.08
+    ],
+    "alpha": [
+      0.95,
+      0.25
+    ]
+  }
 }

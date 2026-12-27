@@ -8,11 +8,13 @@
 
 mod ai;
 mod ai_save;
+mod client;
 mod commands;
 mod content;
 mod models;
 mod render;
 mod world;
+mod worldgen;
 
 use mod_api::{self, *};
 use std::collections::HashMap;
@@ -185,6 +187,8 @@ impl Hooks for Mod {
         let k = r.block_key("minecraft:reinforced_deepslate");
         r.block_part(k, content::FramePart);
         ai::register(r);
+        client::register_particles(r);
+        worldgen::register(r);
     }
 
     fn wasm_mob_goal(
@@ -224,6 +228,42 @@ impl Hooks for Mod {
         render::register_renderers(event);
     }
 
+    fn chunk_load(&self, _host: &mut dyn ServerHost, event: &mut ChunkLoadEvent<'_>) {
+        worldgen::on_chunk_load(event);
+    }
+
+    fn register_dimension_transition_screen(
+        &self,
+        _context: &RegistrationContext,
+        event: &mut RegisterDimensionTransitionScreenEvent<'_>,
+    ) {
+        client::register_transition_screens(event);
+    }
+
+    fn dimension_transition_screen_draw(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut DimensionTransitionScreenDrawEvent<'_>,
+    ) {
+        client::draw_transition_screen(host, event);
+    }
+
+    fn register_entity_layers(
+        &self,
+        _context: &RegistrationContext,
+        event: &mut RegisterEntityLayersEvent<'_>,
+    ) {
+        client::register_entity_layers(event);
+    }
+
+    fn render_level_stage(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
+        client::on_render_level_stage(host, event);
+    }
+
+    fn render_fog(&self, host: &dyn ClientHost, event: &mut RenderFogEvent<'_>) {
+        client::on_render_fog(host, event);
+    }
+
     fn can_player_sleep(&self, host: &mut dyn ServerHost, event: &mut CanPlayerSleepEvent<'_>) {
         world::on_can_player_sleep(host, event);
     }
@@ -251,6 +291,7 @@ impl Hooks for Mod {
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { world_running: true }) {
             world::tick_growths(host);
+            worldgen::tick_pending(host);
         }
     }
 
@@ -271,6 +312,7 @@ impl Hooks for Mod {
     fn server_stopped(&self, _host: &mut dyn ServerHost, _event: &mut ServerStoppedEvent) {
         ai::on_server_stopped();
         world::clear_growths();
+        worldgen::clear();
     }
 
     fn player_tick_post(&self, host: HostSide<'_>, event: &mut PlayerTickPostEvent) {

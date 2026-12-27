@@ -1,6 +1,6 @@
 id = "the_sift"
 name = "Mielon's The Sift"
-version = "2.0.7-horizon.2"
+version = "2.0.7-horizon.3"
 description = "The Sift dimension and its blocks, items, creatures, recipes and world generation, ported from the Fabric 26.3 jar to Horizon."
 authors = ["Mielon (original); Horizon port"]
 license = "MIT"

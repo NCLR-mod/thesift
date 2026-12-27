@@ -1,5 +1,28 @@
 {
   "textures": [
     "the_sift:ichor_bubble"
-  ]
+  ],
+  "horizon:behaviour": {
+    "velocity": [
+      0.0,
+      0.035,
+      0.0
+    ],
+    "velocity_jitter": [
+      0.015,
+      0.01,
+      0.015
+    ],
+    "gravity": -0.3,
+    "friction": 0.98,
+    "lifetime": 35,
+    "size": [
+      0.09,
+      0.02
+    ],
+    "alpha": [
+      0.85,
+      0.0
+    ]
+  }
 }

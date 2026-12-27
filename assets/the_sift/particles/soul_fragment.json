@@ -1,5 +1,28 @@
 {
   "textures": [
     "the_sift:soul"
-  ]
+  ],
+  "horizon:behaviour": {
+    "velocity": [
+      0.0,
+      0.05,
+      0.0
+    ],
+    "velocity_jitter": [
+      0.025,
+      0.02,
+      0.025
+    ],
+    "gravity": -0.3,
+    "friction": 0.97,
+    "lifetime": 70,
+    "size": [
+      0.16,
+      0.02
+    ],
+    "alpha": [
+      0.9,
+      0.0
+    ]
+  }
 }
