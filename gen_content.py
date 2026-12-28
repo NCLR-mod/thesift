@@ -132,7 +132,7 @@ def block_decl(name):
             if name == "blubby_berries_bush":
                 pass
             elif "roots" in name or "stalks" in name or "fronds" in name or "chard" in name:
-                common["template"] = "minecraft:grass"
+                common["template"] = "minecraft:short_grass"
             elif "coral" in name and "bush" in name:
                 common["template"] = "minecraft:dead_bush"
             else:
