@@ -1,6 +1,6 @@
 id = "the_sift"
 name = "Mielon's The Sift"
-version = "2.0.7-horizon.3"
+version = "2.0.7-horizon.4"
 description = "The Sift dimension and its blocks, items, creatures, recipes and world generation, ported from the Fabric 26.3 jar to Horizon."
 authors = ["Mielon (original); Horizon port"]
 license = "MIT"
@@ -10,5 +10,5 @@ capabilities = ["registries"]
 wasm_call_budget_ms = 5000
 
 [wasm]
-sha512 = "a79d1fcb5fcbfe8b0dadede0136c84619caf6a4dc5f954cde124f0924c92a50ceffbc642323a0a9e2e54990aa2c5375f12ee6ce93d1e70739eb424aaf570e731"
+sha512 = "5e8e16283197ee9ab3a148ec6acf50c5a45d166aa97676cf4877939e3956946880a698cde284aeabe004c789c42e23e7210821d22b9b2318f8fa00c81cc5647f"
 toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
